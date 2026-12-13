@@ -344,6 +344,27 @@ function Anno.Ship_IsMoving(oid)
     return ret == "true";
 end
 
+function Anno.Ship_IsStationaryAtArea(oid, areaID)
+    -- Use the same area lookup as for other game objects; the OID of a mobile object does
+    -- not tell us where it is now. An unknown area or movement state must not count as arrival.
+    local ok, area = pcall(function()
+        return ts.GetGameObject(oid).Area.ID;
+    end);
+    if not ok or serpLight.AreatableToAreaID(area) ~= areaID then
+        return false;
+    end
+
+    -- The game's infotips also query Walking.IsMoving with false instead of true.
+    local moving = serpLight.DoForSessionGameObjectRaw("[MetaObjects SessionGameObject(" ..
+        tostring(oid) .. ") Walking IsMoving(false)]");
+    return moving == "false";
+end
+
+function Anno.Ship_Stop(oid)
+    return serpLight.DoForSessionGameObjectRaw("[MetaObjects SessionGameObject(" ..
+        tostring(oid) .. ") Walking DebugStop]");
+end
+
 function Anno.Ship_MoveTo(oid, x, y)
     return serpLight.DoForSessionGameObjectRaw("[MetaObjects SessionGameObject(" ..
         tostring(oid) .. ") Walking DebugGoto(" .. tostring(x) .. "," .. tostring(y) .. ")]");

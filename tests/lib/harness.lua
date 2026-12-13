@@ -209,6 +209,25 @@ local function fake_anno(world)
         return world:ship(oid).moving;
     end
 
+    function Anno.Ship_IsStationaryAtArea(oid, areaID)
+        local ship = world:ship(oid);
+        if ship.target ~= nil then
+            return false;
+        end
+        for _, point in ipairs(world:area(areaID).water_points) do
+            if ship.at.x == point.x and ship.at.y == point.y then
+                return true;
+            end
+        end
+        return false;
+    end
+
+    function Anno.Ship_Stop(oid)
+        local ship = world:ship(oid);
+        ship.moving = false;
+        ship.target = nil;
+    end
+
     function Anno.Ship_MoveTo(oid, x, y)
         return world:moveTo(oid, x, y);
     end

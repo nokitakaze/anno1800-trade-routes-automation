@@ -133,6 +133,7 @@ end
 ---
 
 local function dst_moveTo(
+    L,
     ship_oid,
     dst_coords,
     areaID_dst
@@ -142,11 +143,16 @@ local function dst_moveTo(
         y = dst_coords.y,
         area_id = areaID_dst
     })
-    shipCmd.MoveShipToAsync(
+    local usedWorkaround = shipCmd.MoveShipToAsync(
         ship_oid,
         dst_coords.x,
-        dst_coords.y
+        dst_coords.y,
+        areaID_dst
     )
+    if usedWorkaround then
+        L.logf("[warn] Ship movement workaround: ship=%d area=%d x=%d y=%d; stationary despite isMoving=true, continuing to unload",
+            ship_oid, areaID_dst, dst_coords.x, dst_coords.y)
+    end
 end
 
 --- Puts the WHOLE hold ashore at `areaID_dst` and empties it.
@@ -162,6 +168,7 @@ end
 ---
 ---@return table<ProductGUID, Amount> unloaded per good
 local function dst_unload(
+    L,
     region,
     ship_oid,
     areaID_dst
@@ -178,6 +185,10 @@ local function dst_unload(
 
     for i = 0, Anno.Ship_Cargo_SlotCapacity(ship_oid) + 1 do
         Anno.Ship_Cargo_Clear(ship_oid, i)
+    end
+
+    for guid, amount in pairs(unloaded) do
+        L.logf("Cargo unloaded: ship=%d area=%d good=%d amount=%d", ship_oid, areaID_dst, guid, amount)
     end
 
     return unloaded
@@ -302,11 +313,11 @@ function TradeExecutor._ExecuteTradeOrderWithShip(L, region, cmd)
         total_loaded, #goods, slots_needed, slots_available, order_distance.dst.x, order_distance.dst.y)
 
     -- Step 4: Move ship to destination area
-    dst_moveTo(ship_oid, order_distance.dst, aDst)
+    dst_moveTo(L, ship_oid, order_distance.dst, aDst)
     L.logf("Ship arrived at destination area")
 
     -- Step 5: Unload the whole hold at destination
-    local unloaded = dst_unload(region, ship_oid, aDst)
+    local unloaded = dst_unload(L, region, ship_oid, aDst)
 
     coroutine.yield();
     coroutine.yield();
@@ -376,7 +387,7 @@ function TradeExecutor._ExecuteUnloadWithShip(L, region, ship_oid, areaID_dst, a
     return async.spawn(function()
         L.logf("Moving ship %d to unload at area %d (x=%d, y=%d)", ship_oid, areaID_dst, area_dst_coords.x,
             area_dst_coords.y)
-        dst_moveTo(ship_oid, area_dst_coords, areaID_dst)
+        dst_moveTo(L, ship_oid, area_dst_coords, areaID_dst)
         L.logf("Ship %d arrived at unload area %d, unloading its hold", ship_oid, areaID_dst)
 
         local before = {}
@@ -385,7 +396,7 @@ function TradeExecutor._ExecuteUnloadWithShip(L, region, ship_oid, areaID_dst, a
         end
 
         async.sleep(1)
-        local unloaded = dst_unload(region, ship_oid, areaID_dst);
+        local unloaded = dst_unload(L, region, ship_oid, areaID_dst);
         async.sleep(1)
 
         for guid, amount in pairs(unloaded) do

@@ -102,6 +102,99 @@ T.test("executor: a trade order sails, loads, sails on and unloads", function()
     T.eq(h.world:stock(10, G.Bricks), 450, "600 - 150 left the source");
     T.eq(h.world:stock(20, G.Bricks), 200, "50 + 150 arrived at the destination");
     T.deep_eq(h.world:cargo(900), {}, "hold is empty afterwards");
+    T.len(h:logsMatching(("Cargo unloaded: ship=900 area=20 good=%d amount=150"):format(G.Bricks)), 1);
+    T.len(h:logsMatching("Ship movement workaround"), 0, "normal unloading needs no workaround");
+end);
+
+local function tick_at(h, time)
+    local real_time = os.time;
+    os.time = function() return time; end;
+    local ok, err = pcall(function() h:step(); end);
+    os.time = real_time;
+    if not ok then
+        error(err);
+    end
+end
+
+local function with_stalled_destination(h)
+    local move = h.Anno.Ship_MoveTo;
+    local position = { area = 20, stationary = true };
+    local ship = h.world:ship(900);
+    function h.Anno.Ship_MoveTo(oid, x, y)
+        if x == 900 then
+            -- The game reports movement for a pending command, but the hull has stopped.
+            ship.moving = true;
+            ship.target = nil;
+        else
+            move(oid, x, y);
+        end
+    end
+    function h.Anno.Ship_IsStationaryAtArea(oid, area)
+        return oid == ship.oid and area == position.area and position.stationary;
+    end
+    return position;
+end
+
+T.test("executor: a stationary loaded ship at its destination unloads after 15 seconds", function()
+    local h = Harness.new(world());
+    with_stalled_destination(h);
+    local task = h.TradeExecutor.SpawnTradeOrder(h.L, "OW", command(G.Bricks, 150));
+
+    for _ = 1, 20 do tick_at(h, 100); end
+    for _ = 1, 3 do tick_at(h, 114); end
+    T.eq(h.world:stock(20, G.Bricks), 50, "no early delivery");
+    T.len(h:logsMatching("Ship movement workaround"), 0);
+
+    for _ = 1, 6 do tick_at(h, 115); end
+    T.eq(h.world:stock(20, G.Bricks), 200, "delivered exactly once");
+    T.deep_eq(h.world:cargo(900), {});
+    T.eq(h.Anno.Ship_IsMoving(900), false, "stale move cancelled");
+    T.eq(h.async.get_task(task).state, "completed");
+    T.len(h.TradeExecutor.Records, 1);
+    T.len(h:logsMatching("Ship movement workaround: ship=900 area=20"), 1);
+    T.len(h:logsMatching(("Cargo unloaded: ship=900 area=20 good=%d amount=150"):format(G.Bricks)), 1);
+end);
+
+T.test("executor: stall timer resets when the ship moves or leaves the destination area", function()
+    local h = Harness.new(world());
+    local position = with_stalled_destination(h);
+    h.TradeExecutor.SpawnTradeOrder(h.L, "OW", command(G.Bricks, 150));
+
+    for _ = 1, 20 do tick_at(h, 100); end
+    -- Resume movement between the wait condition passing and the executor waking.
+    tick_at(h, 115);
+    position.stationary = false;
+    for _ = 1, 4 do tick_at(h, 116); end
+    T.eq(h.world:stock(20, G.Bricks), 50, "does not unload a moving ship");
+
+    position.stationary = true;
+    position.area = 10;
+    for time = 117, 140 do tick_at(h, time); end
+    T.eq(h.world:stock(20, G.Bricks), 50, "does not unload at the wrong island");
+    T.len(h:logsMatching("Ship movement workaround"), 0);
+
+    position.area = 20;
+    for time = 141, 155 do tick_at(h, time); end
+    T.eq(h.world:stock(20, G.Bricks), 50, "needs a new full stall interval");
+    for time = 156, 161 do tick_at(h, time); end
+    T.eq(h.world:stock(20, G.Bricks), 200);
+    T.len(h:logsMatching("Ship movement workaround"), 1);
+end);
+
+T.test("executor: recovery unload logs every good removed from the hold", function()
+    local h = Harness.new(world());
+    with_stalled_destination(h);
+    h.world:load(900, G.Bricks, 75);
+    h.world:load(900, G.Windows, 25);
+    h.TradeExecutor._ExecuteUnloadWithShip(h.L, "OW", 900, 20, { x = 900, y = 100 });
+
+    for time = 100, 130 do tick_at(h, time); end
+    T.eq(h.world:stock(20, G.Bricks), 125);
+    T.eq(h.world:stock(20, G.Windows), 25);
+    T.deep_eq(h.world:cargo(900), {});
+    T.len(h:logsMatching("Ship movement workaround"), 1);
+    T.len(h:logsMatching(("Cargo unloaded: ship=900 area=20 good=%d amount=75"):format(G.Bricks)), 1);
+    T.len(h:logsMatching(("Cargo unloaded: ship=900 area=20 good=%d amount=25"):format(G.Windows)), 1);
 end);
 
 T.test("executor: goods are conserved across a trade order", function()

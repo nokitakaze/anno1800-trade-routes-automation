@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Support versioned deployments via environment variable
-// e.g., BASE_PATH=/anno1800-trade-routes-automation/v0.0.1/
+// e.g., BASE_PATH=/anno1800-trade-routes-automation/v0.0.2/
 const basePath = process.env.BASE_PATH || '/anno1800-trade-routes-automation/';
 
 export default defineConfig({

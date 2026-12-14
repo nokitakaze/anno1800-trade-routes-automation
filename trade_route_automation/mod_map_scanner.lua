@@ -133,12 +133,17 @@ local function PriceOf(guid)
 end
 
 ---@param config ScanConfig|nil
-local function IdentifyCoordinates(x, y, config)
+---@param readAreaID? boolean
+local function IdentifyCoordinates(x, y, config, readAreaID)
     local probes = ProbesFor(config);
 
     MoveCameraTo(x, y);
     game.startMouseMode(DEMOLISH)
     sleep(1);
+    local areaID;
+    if readAreaID then
+        areaID = serpLight.AreatableToAreaID(ts.Area.Current.ID);
+    end
 
     -- note: switching to build mode to check the cost and short-circuit function DID NOT WORK for me
     -- i did not debug this, from logs i saw destructible check being unreliable (`NOT_ACCESSIBLE` when there was something)
@@ -189,7 +194,7 @@ local function IdentifyCoordinates(x, y, config)
         Destruction = canBeDestroyed,
         Cost = cost,
         Result = result
-    }
+    }, areaID;
 end
 
 local function encodeResult(r)
@@ -386,8 +391,10 @@ end
 
 ---
 
+---@param areaID AreaID the island that must be confirmed before tracing the coast
 ---@param config ScanConfig|nil which probes to use; see ProbesFor. nil = Old/New World behaviour.
-local function areaScanner_dfs(L, minX, minY, maxX, maxY, resolution, config)
+---@return table<CoordinateString, string>|nil
+local function areaScanner_dfs(L, minX, minY, maxX, maxY, resolution, areaID, config)
     local dx = resolution;
     local dy = resolution;
 
@@ -473,20 +480,50 @@ local function areaScanner_dfs(L, minX, minY, maxX, maxY, resolution, config)
 
     ---
 
-    -- start mid-top
-    local x0 = math.floor((minX + maxX) / 2 / 10) * 10;
-    local y0 = maxY;
-
-    -- go to bottom until we hit something
-    while y0 >= minY do
-        local _, res = _visit(x0, y0, NOT_ACCESSIBLE);
-        L.logf("%d,%d,%s,%s", x0, y0, encodeResult(res), encodeDirection(DOWN));
-        if res ~= NOT_ACCESSIBLE then
-            break;
+    local function findSeedInColumn(x)
+        local y = maxY;
+        while true do
+            local probe, observedAreaID = IdentifyCoordinates(x, y, config, true);
+            L.logf("%d,%d,%s,%s", x, y, encodeResult(probe.Result), encodeDirection(DOWN));
+            -- Current.ID is unreliable over open water. Require ground or a destructible
+            -- object as well as a matching ID, and don't feed rejected probes to the DFS.
+            if observedAreaID == areaID and
+                (probe.Result == LAND or (probe.Result == SOMETHING_THERE and probe.Destruction)) then
+                local key = PackCoordinates(x, y);
+                visited[key] = true;
+                visitedResult[key] = probe.Result;
+                return y;
+            end
+            if y == minY then
+                return nil;
+            end
+            y = math.max(minY, y - dy);
         end
+    end
 
-        y0 = y0 - dy;
-        :: continue ::
+    -- Try the middle first, then the other columns in case it passes through a bay.
+    local x0 = math.max(minX, math.floor((minX + maxX) / 2 / 10) * 10);
+    local y0 = findSeedInColumn(x0);
+    if y0 == nil then
+        local x = minX;
+        while true do
+            if x ~= x0 then
+                y0 = findSeedInColumn(x);
+                if y0 ~= nil then
+                    x0 = x;
+                    break;
+                end
+            end
+            if x == maxX then
+                break;
+            end
+            x = math.min(maxX, x + dx);
+        end
+    end
+    if y0 == nil then
+        L.logf("Area scan skipped: no confirmed start for area %d in grid (%d,%d)-(%d,%d)",
+            areaID, minX, minY, maxX, maxY);
+        return nil;
     end
 
     L.logf("Starting DFS at %d,%d", x0, y0);
@@ -590,13 +627,17 @@ local function visualizationTsvs(L, areas)
             goto continue;
         end
 
-        -- these used to reference `cache` and `map_scanner`, neither of which is in scope in this
-        -- file, so this function threw on its first call. `map_scanner.X` is this very module --
-        -- the names below are what its return table maps those exports to.
-        local scan = cache.GetOrSetR(function(a, b, c, d, e)
-            return areaScanner_dfs(L, a, b, c, d, e);
-        end, "areaScanner_dfs", grid.min_x, grid.min_y, grid.max_x, grid.max_y, 20);
-        L.logf("area returned %d scanned objects", #scan);
+        local scan = cache.Get("areaScanner_dfs", grid.min_x, grid.min_y, grid.max_x, grid.max_y, 20);
+        if scan == nil then
+            scan = areaScanner_dfs(L, grid.min_x, grid.min_y, grid.max_x, grid.max_y, 20, areaID);
+            if scan ~= nil then
+                cache.Set("areaScanner_dfs", function() return scan; end,
+                    grid.min_x, grid.min_y, grid.max_x, grid.max_y, 20);
+            end
+        end
+        if scan == nil then
+            goto continue;
+        end
 
         local cityName = area.CityName:gsub("%s+", "_");
 

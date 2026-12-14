@@ -13,6 +13,7 @@ local T = require("tests/lib/t");
 
 local files = {
     "tests/test_regions",
+    "tests/test_map_scanner",
     "tests/test_construction_goods",
     "tests/test_world",
     "tests/test_executor",

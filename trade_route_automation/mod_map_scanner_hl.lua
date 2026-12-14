@@ -73,16 +73,16 @@ function WaterPoints.Detect(
     areaID,
     step
 )
-    local scan = cache.GetOrSetR(
-        function(_region, _areaID, _step)
-            local grid = areas[_areaID];
-            local lx, ly = grid.min_x, grid.min_y;
-            local hx, hy = grid.max_x, grid.max_y;
-            -- the region picks the probe: Enbesa needs a second one, see ProbesFor in map_scanner
-            return map_scanner.Area_WaterPoints(L, lx, ly, hx, hy, _step, { region = _region });
-        end,
-        Area_WaterPoints_cacheKey, region, areaID, step
-    );
+    local scan = cache.Get(Area_WaterPoints_cacheKey, region, areaID, step);
+    if scan == nil then
+        local grid = areas[areaID];
+        scan = map_scanner.Area_WaterPoints(L, grid.min_x, grid.min_y, grid.max_x, grid.max_y,
+            step, areaID, { region = region });
+        if scan == nil then
+            return nil, {};
+        end
+        cache.Set(Area_WaterPoints_cacheKey, function() return scan; end, region, areaID, step);
+    end
 
     -- 2.2. Determine water access points for the area.
     local water_points = {};

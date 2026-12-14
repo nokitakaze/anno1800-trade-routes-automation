@@ -34,7 +34,9 @@ TrRAt_UI.AreaRescan = {
 function TrRAt_UI.AreaRescan.impl(step)
     local region = Anno.Region_Current();
     local areaID = serpLight.AreatableToAreaID(ts.Area.Current.ID);
-    local areaName = Anno.Area_CityName(region, areaID);
+    if areaID == nil then
+        error("Cannot rescan island: no current area ID");
+    end
 
     local areas = MapScannerHL.Region_AllAreas_Get(region);
     if areas == nil then
@@ -48,7 +50,12 @@ function TrRAt_UI.AreaRescan.impl(step)
     local grid = areas[areaID];
     local lx, ly = grid.min_x, grid.min_y;
     local hx, hy = grid.max_x, grid.max_y;
-    local scan = MapScannerLL.Area_WaterPoints(TrRAt_UI.L, lx, ly, hx, hy, step, { region = region });
+    local areaName = Anno.Area_CityName(region, areaID);
+    local scan = MapScannerLL.Area_WaterPoints(TrRAt_UI.L, lx, ly, hx, hy, step, areaID, { region = region });
+    if scan == nil then
+        error(string.format("Cannot rescan area %d (%s) in %s: no confirmed start; cache unchanged",
+            areaID, tostring(areaName), tostring(region)));
+    end
 
     cache.Set(
         "areaScanner_dfs",
